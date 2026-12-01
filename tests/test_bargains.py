@@ -124,3 +124,30 @@ def test_reverse_holo_price_is_read_from_the_selected_print_page():
 
     result = tcgplayer_market(Browser(), "Snivy 11/149 Reverse Holo Boundaries Crossed")
     assert result["printing"] == "Reverse Holofoil" and result["price"] == 1.25
+
+
+def test_psa_label_set_codes_become_set_names():
+    from cardsnipe.bargains import expand_set_codes, name_query
+    from cardsnipe.slabs import raw_title
+
+    title = expand_set_codes(raw_title("Pokemon 2025 PFL Mega Charizard X ex 125 SIR PSA 9 157798891"))
+    assert name_query(title) == "Phantasmal Flames Mega Charizard X ex 125"
+    meowth = "2025 POKEMON DRI EN-DESTINED RIVALS ILLUSTRATION RARE TEAM ROCKET'S MEOWTH PSA 9"
+    assert name_query(expand_set_codes(raw_title(meowth))) == "DESTINED RIVALS TEAM ROCKET'S MEOWTH"
+    assert name_query(raw_title("2023 POKEMON SWORD & SHIELD CROWN ZENITH #GG06 FULL ART/MANAPHY PSA 9")) == "CROWN ZENITH MANAPHY"
+    # Words that only look like codes stay as they are.
+    assert expand_set_codes("Mew Holo PSA 9") == "Mew Holo PSA 9"
+    assert expand_set_codes("pre-release Pikachu") == "pre-release Pikachu"
+    assert expand_set_codes("Pre En Leafeon Ex 006/131") == "Prismatic Evolutions Leafeon Ex 006/131"
+
+
+def test_name_match_uses_any_set_part_and_a_bare_number():
+    from cardsnipe.bargains import _pick_by_name
+
+    gallery = [{"name": "Manaphy", "set": "SWSH: Crown Zenith: Galarian Gallery", "number": "", "price": 5.96}]
+    assert _pick_by_name(gallery, "CROWN ZENITH MANAPHY")["price"] == 5.96
+    flames = [{"name": f"Mega Charizard X ex - {n}/094", "set": "ME02: Phantasmal Flames", "number": f"#{n}/094", "price": p}
+              for n, p in (("013", 2.0), ("125", 503.77), ("130", 90.0))]
+    assert _pick_by_name(flames, "Phantasmal Flames Mega Charizard X ex 125")["price"] == 503.77
+    assert _pick_by_name(flames, "Phantasmal Flames Mega Charizard X ex") is None  # which one is unknown: no guess
+    assert _pick_by_name(flames, "2025 Phantasmal Flames Mega Charizard X ex PSA 9") is None  # year and grade are not numbers

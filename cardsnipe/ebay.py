@@ -230,7 +230,10 @@ class EbayWeb:
                 self.browser.screenshot("ebay_search_unreadable")
                 logger.warning("Unreadable eBay search: title=%r url=%s body=%r", title, current, body[:700])
                 if "something went wrong on our end" in body:
-                    raise RuntimeError("eBay server error persisted after one retry. This search was not completed.")
+                    raise RuntimeError("eBay server error persisted after one retry. eBay is likely refusing the scanner's "
+                                       "automated Chrome window (the same search usually opens fine in your own Chrome). "
+                                       "Open the eBay search from the Card desk in your own Chrome and click the Send to Card desk "
+                                       "bookmark, or add free eBay developer keys (EBAY_APP_ID and EBAY_CERT_ID in .env).")
                 if any(word in body for word in ("verify you're", "verify you are", "security check", "captcha")):
                     raise SourceUnavailable("eBay requires verification in the scanner Chrome window. This search was not completed.")
                 if "sign in" in title.lower() or "signin" in current.lower():

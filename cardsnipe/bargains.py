@@ -145,10 +145,13 @@ def _pick_by_name(products, title):
     for product in products:
         name = _name_words(product.get("name"))
         set_name = product.get("set", "")
-        set_words = _words(re.split(r":| - ", set_name)[-1])
+        # Any named part of the set counts: "SWSH: Crown Zenith: Galarian Gallery" is found by "Crown Zenith".
+        parts = [_words(part) for part in re.split(r":| - ", set_name)
+                 if part.strip() and not re.fullmatch(r"[A-Z0-9]{2,6}", part.strip())]
+        set_words = next((words for words in reversed(parts) if words and all(w in title_words for w in words)), [])
         if not name or not set_words or set(name) <= set(set_words):
             continue  # a card named after its set ("Arceus" in Arceus) proves nothing
-        if any(word not in title_words for word in name + set_words):
+        if any(word not in title_words for word in name):
             continue
         if VARIANT.search(set_name + " " + product.get("name", "")) or REPRINT_SET.search(set_name):
             continue
@@ -156,6 +159,9 @@ def _pick_by_name(products, title):
             continue
         if product.get("price", 0) > 0:
             matches.append(product)
+    if len(matches) > 1 and (numbers := loose_numbers(title)):
+        # Several cards of that name in the set ("Mega Charizard X ex" 013, 109, 125): a bare "125" picks one.
+        matches = [p for p in matches if _number_key(p.get("number")).split("/")[0] in numbers]
     return {**matches[0], "matched_by": "name and set"} if len(matches) == 1 else None
 
 
@@ -173,12 +179,52 @@ SEARCH_NOISE = re.compile(r"\b(?:pok[eé]mon|tcg|cards?|holo\w*|foil|rare|wotc|w
                           r"1st|first|edition|ed|reverse|rev|holographic|shadowless|unlimited)\b\+?", re.I)
 
 
+# PSA labels and graded-card sellers write the set as its code ("2025 POKEMON PFL EN-..."). TCGplayer only knows names.
+SET_CODES = {
+    "MEG": "Mega Evolution", "PFL": "Phantasmal Flames", "ASC": "Ascended Heroes", "PRE": "Prismatic Evolutions",
+    "DRI": "Destined Rivals", "JTG": "Journey Together", "BLK": "Black Bolt", "WHT": "White Flare",
+    "SSP": "Surging Sparks", "SCR": "Stellar Crown", "SFA": "Shrouded Fable", "TWM": "Twilight Masquerade",
+    "TEF": "Temporal Forces", "PAF": "Paldean Fates", "PAR": "Paradox Rift", "OBF": "Obsidian Flames",
+    "PAL": "Paldea Evolved", "SVI": "Scarlet & Violet", "CRZ": "Crown Zenith", "SIT": "Silver Tempest",
+    "LOR": "Lost Origin", "PGO": "Pokemon GO", "ASR": "Astral Radiance", "BRS": "Brilliant Stars",
+    "FST": "Fusion Strike", "EVS": "Evolving Skies", "CRE": "Chilling Reign", "BST": "Battle Styles",
+    "SHF": "Shining Fates", "VIV": "Vivid Voltage", "DAA": "Darkness Ablaze", "RCL": "Rebel Clash",
+    "MEW": "151",
+}
+# Codes that are also ordinary words or Pokémon names only count when the label's "EN" follows them.
+_CODE_NEEDS_EN = {"MEW", "PAL", "PAR", "PRE"}
+_SET_CODE = re.compile(r"\b(" + "|".join(SET_CODES) + r")\b(\s*EN\b-?)?", re.I)
+# PSA label words and seller extras that are not part of the card's TCGplayer name or set.
+LABEL_NOISE = re.compile(r"\b(?:en|sir|ir|special|illustration|full\s*art|fa|ultra|secret|bsp|"
+                         r"sword\s*&\s*shield|sun\s*&\s*moon|scarlet\s*&\s*violet)\b|#\s*[a-z]*\d+\b|\b\d{6,}\b", re.I)
+
+
+def expand_set_codes(title):
+    """'2025 POKEMON PFL EN-MEGA CHARIZARD' -> '2025 POKEMON Phantasmal Flames EN-MEGA CHARIZARD'."""
+    def swap(match):
+        code, en = match.group(1), match.group(2)
+        upper = code.upper()
+        if not en and (upper in _CODE_NEEDS_EN or code != upper):
+            return match.group(0)  # "Mew", "pre-release", a lowercase word: leave it
+        name = SET_CODES[upper]
+        if name.lower() in (title or "").lower():
+            return " "
+        return " " + name + " "
+    return re.sub(r"\s+", " ", _SET_CODE.sub(swap, title or "")).strip()
+
+
+def loose_numbers(title):
+    """Card numbers written without the set size ('Charizard ex 125', '#125', 'SWSH184' is not one)."""
+    text = re.sub(r"\b(?:19|20)\d\d\b|\b(?:psa|bgs|cgc|sgc|tag|grade|mint|gem)\s*-?\s*\d{1,2}(?:\.5)?\b", " ", title or "", flags=re.I)
+    return {n.lstrip("0") or "0" for n in re.findall(r"(?<![\w/])#?\s*(\d{1,3})(?![\w/])", text)}
+
+
 def name_query(title):
     """Card name and set from a seller title, for cards TCGplayer cannot find by number.
 
     Older cards are named just "Sabrina's Gengar" there, so searching "14/132" returns other cards.
     """
-    words = SEARCH_NOISE.sub(" ", STATED_NUMBER.sub(" ", NUMBER.sub(" ", title or "")))
+    words = SEARCH_NOISE.sub(" ", LABEL_NOISE.sub(" ", STATED_NUMBER.sub(" ", NUMBER.sub(" ", title or ""))))
     return " ".join(re.sub(r"[^\w'&.-]+", " ", words).split())
 
 
@@ -270,6 +316,7 @@ def tcgplayer_market(browser, title, claim=None):
     When the seller states a played condition (claim "LP", "MP", "HP" or "DMG"), the same
     product page is also read for that condition's market price ("condition_price").
     """
+    title = expand_set_codes(title)
     product = None
     for query in ([search_query(title)] if NUMBER.search(title or "") else []) + [name_query(title)]:
         product = pick_product(_search_products(browser, query), title) if query else None
